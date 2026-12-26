@@ -49,7 +49,7 @@ button{background:#28564f;border:0;font-weight:700;cursor:pointer}button.seconda
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getDatabase, ref, set, get, update, onValue, remove, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
-
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 // Paste your Firebase web config here after following SETUP.txt.
 const firebaseConfig = {
   apiKey: "AIzaSyAwHfGwT7WAw4v8jHWk3hWJzSwd03YSkIg",
@@ -59,7 +59,20 @@ const firebaseConfig = {
   appId: "1:890527904312:web:f6c557e1f0e5ae14f4eccd"
 };
 const configured = !firebaseConfig.apiKey.startsWith("PASTE_");
-let db=null, roomId=null, uid="p"+Math.random().toString(36).slice(2,9), name="", host=false, unsub=null, state=null, solo=false;
+let app=null, auth=null, db=null, roomId=null, uid=null, name="", host=false, unsub=null, state=null, solo=false;
+async function ensureFirebase(){
+  if(!app){
+    app=initializeApp(firebaseConfig);
+    auth=getAuth(app);
+    db=getDatabase(app);
+  }
+
+  if(!auth.currentUser){
+    await signInAnonymously(auth);
+  }
+
+  uid=auth.currentUser.uid;
+}
 const $=id=>document.getElementById(id);
 const show=id=>{["home","lobby","game"].forEach(x=>$(x).classList.toggle("hidden",x!==id));};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
