@@ -52,11 +52,11 @@ import { getDatabase, ref, set, get, update, onValue, remove, runTransaction } f
 
 // Paste your Firebase web config here after following SETUP.txt.
 const firebaseConfig = {
-  apiKey: "PASTE_API_KEY",
-  authDomain: "PASTE_PROJECT.firebaseapp.com",
-  databaseURL: "https://PASTE_PROJECT-default-rtdb.firebaseio.com",
-  projectId: "PASTE_PROJECT",
-  appId: "PASTE_APP_ID"
+  apiKey: "AIzaSyAwHfGwT7WAw4v8jHWk3hWJzSwd03YSkIg",
+  authDomain: "forgotten-world-game-50d90.firebaseapp.com",
+  databaseURL: "https://forgotten-world-game-50d90-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "forgotten-world-game-50d90",
+  appId: "1:890527904312:web:f6c557e1f0e5ae14f4eccd"
 };
 const configured = !firebaseConfig.apiKey.startsWith("PASTE_");
 let db=null, roomId=null, uid="p"+Math.random().toString(36).slice(2,9), name="", host=false, unsub=null, state=null, solo=false;
