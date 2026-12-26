@@ -40,7 +40,10 @@ button{background:#28564f;border:0;font-weight:700;cursor:pointer}button.seconda
 <div class="scene"><div class="view"><div class="glyph" id="sceneIcon">🌫️</div><h2 id="sceneTitle">The Shoreline</h2><p id="sceneText">Cold waves lap against the black sand. A radio crackles somewhere inland.</p></div></div>
 <p id="roleText" class="small"></p></div>
 <div class="card"><h2>What will you do?</h2><div id="actions"></div></div>
-<div class="card"><h2>Expedition team</h2><div id="team"></div></div>
+<div class="card"><h2>Expedition team</h2><div id="team"></div></div><div class="card">
+  <h2>Survival</h2>
+  <button id="nextDayBtn">End Day / Continue</button>
+</div>
 <div class="card"><h2>Field notes</h2><div class="log" id="log"></div></div>
 <div class="card"><h2>Emergency vote</h2><p class="small">If you suspect someone, vote to expel them. The team wins by finding three clues and surviving five days. The hidden saboteur wins if the team collapses.</p><div id="votes"></div></div>
 <button class="secondary" id="backBtn">Return to lobby</button>
@@ -59,21 +62,24 @@ const firebaseConfig = {
   appId: "1:890527904312:web:f6c557e1f0e5ae14f4eccd"
 };
 const configured = !firebaseConfig.apiKey.startsWith("PASTE_");
-let app=null, auth=null, db=null, roomId=null, uid=null, name="", host=false, unsub=null, state=null, solo=false;
+let db=null, auth=null, roomId=null, uid=null, name="", host=false, unsub=null, state=null, solo=false;
+const $=id=>document.getElementById(id);
+let app=null;
+
 async function ensureFirebase(){
-  if(!app){
-    app=initializeApp(firebaseConfig);
-    auth=getAuth(app);
-    db=getDatabase(app);
-  }
+  if(!app) app=initializeApp(firebaseConfig);
+
+  auth=getAuth(app);
 
   if(!auth.currentUser){
-    await signInAnonymously(auth);
+    const result=await signInAnonymously(auth);
+    uid=result.user.uid;
+  }else{
+    uid=auth.currentUser.uid;
   }
 
-  uid=auth.currentUser.uid;
+  db=getDatabase(app);
 }
-const $=id=>document.getElementById(id);
 const show=id=>{["home","lobby","game"].forEach(x=>$(x).classList.toggle("hidden",x!==id));};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function say(t){$("log").innerHTML=(t+"<br>"+$("log").innerHTML).slice(0,4500)}
@@ -124,7 +130,25 @@ async function act(a){
    if(p.role==="Saboteur"){patch.food=Math.max(0,(state.food||0)-1);patch.supplies=Math.max(0,(state.supplies||0)-1);msg="A supply cache was mysteriously destroyed."}
    else {let players={...state.players};players[uid]={...p,health:Math.max(0,(p.health||100)-5)};patch.players=players;msg=name+" attempted a risky shortcut and got hurt."}
  }
- let events=[...(state.events||[]),msg].slice(-30);patch.events=events;
+ if(patch.players){
+  Object.keys(patch.players).forEach(id=>{
+    if(patch.players[id].health<=0){
+      patch.players[id].alive=false;
+    }
+  });
+}
+
+if(patch.players){
+  Object.keys(patch.players).forEach(id=>{
+    if(patch.players[id].health<=0){
+      patch.players[id].alive=false;
+    }
+  });
+}
+
+let events=[...(state.events||[]),msg].slice(-30);
+patch.events=events;
+patch.events=ev
  if(!solo){await update(await roomRef(),patch);}else{state={...state,...patch};render();}
 }
 async function vote(id){
@@ -136,14 +160,113 @@ async function vote(id){
  }else await update(await roomRef(),{votes});
 }
 $("joinToggle").onclick=()=>$("joinBox").classList.toggle("hidden");
-$("createBtn").onclick=async()=>{name=$("playerName").value.trim()||"Explorer";if(!configured)return alert("Online mode needs the free Firebase setup. Open SETUP.txt in the downloaded game pack.");db=getDatabase(initializeApp(firebaseConfig));roomId=Math.random().toString(36).slice(2,7).toUpperCase();host=true;let s=newState();s.players[uid]=playerObj();await set(await roomRef(),s);await sync();};
-$("joinBtn").onclick=async()=>{name=$("playerName").value.trim()||"Explorer";if(!configured)return alert("Online mode needs the free Firebase setup. Open SETUP.txt in the downloaded game pack.");db=getDatabase(initializeApp(firebaseConfig));roomId=$("roomCode").value.trim().toUpperCase();let r=await get(await roomRef());if(!r.exists())return alert("Room not found. Check the code.");let s=r.val();if(Object.keys(s.players||{}).length>=4)return alert("This room is full.");await update(await roomRef(),{["players/"+uid]:playerObj()});await sync();};
+
+$("createBtn").onclick=async()=>{
+  try {
+    name=$("playerName").value.trim()||"Explorer";
+    if(!configured)return alert("Online mode needs Firebase setup.");
+
+    await ensureFirebase();
+
+    roomId=Math.random().toString(36).slice(2,7).toUpperCase();
+    host=true;
+    let s=newState();
+    s.players[uid]=playerObj();
+    await set(await roomRef(),s);
+    await sync();
+  } catch(e) {
+    alert("Room creation failed: "+e.message);
+    console.error(e);
+  }
+};
+
+$("joinBtn").onclick=async()=>{
+ try{
+   name=$("playerName").value.trim()||"Explorer";
+
+   if(!configured)
+     return alert("Firebase setup is missing.");
+
+   await ensureFirebase();
+
+   roomId=$("roomCode").value.trim().toUpperCase();
+
+   if(roomId.length!==5)
+     return alert("Enter a valid 5-character room code.");
+
+   let r=await get(await roomRef());
+
+   if(!r.exists())
+     return alert("Room not found. Check the code.");
+
+   let s=r.val();
+
+   if(Object.keys(s.players||{}).length>=4)
+     return alert("This room is full.");
+
+   await update(await roomRef(),{
+     ["players/"+uid]:playerObj()
+   });
+
+   host=false;
+   await sync();
+
+ }catch(e){
+   alert("Joining failed: "+e.message);
+   console.error(e);
+ }
+};
 $("startBtn").onclick=async()=>{
- if(!state)return;let players={...state.players};let ids=Object.keys(players);if(ids.length<1)return;
- let order=[...ids].sort(()=>Math.random()-.5);order.forEach((id,i)=>players[id]={...players[id],role:i===0?"Saboteur":roles[i%roles.length]});
- await write({started:true,players,events:["The expedition begins. One player has a hidden agenda."]});
+ if(!state)return;let players={...state.players};let ids=Object.keys(players);if(ids.length!==4)
+   return alert("You need exactly 4 players to start the expedition.");
+ let order=[...ids].sort(()=>Math.random()-.5);
+
+order.forEach((id,i)=>{
+  players[id]={
+    ...players[id],
+    role:i===0?"Saboteur":roles[i-1]
+  };
+});
+ await write({
+ started:true,
+ players,
+ day:1,
+ food:state.food,
+ supplies:state.supplies,
+ clues:0,
+ health:100,
+ scene:0,
+ votes:{},
+ events:["The expedition begins. One player has a hidden agenda."]
+});
 };
 $("leaveBtn").onclick=async()=>{if(!solo&&db&&roomId)await remove(ref(db,"rooms/"+roomId+"/players/"+uid));if(unsub)unsub();roomId=null;state=null;solo=false;show("home");};
-$("backBtn").onclick=()=>{if(solo){state=null;show("home")}else show("lobby")};
+$("backBtn").onclick=()=>{if(solo){state=null;show("home")}else show("lobby")};$("nextDayBtn").onclick=async()=>{
+ if(!state||!state.started)return;
+
+ if(!host&&!solo)
+   return alert("Only the host can end the day.");
+
+ if(state.day>=5)
+   return alert("The expedition has reached its fifth day!");
+
+ let food=Math.max(0,state.food-1);
+ let players={...state.players};
+
+ Object.keys(players).forEach(id=>{
+   if(players[id].alive!==false&&food===0){
+     players[id].health=Math.max(0,(players[id].health||100)-15);
+     if(players[id].health===0)players[id].alive=false;
+   }
+ });
+
+ await write({
+   day:state.day+1,
+   food,
+   players,
+   scene:(state.scene+1)%scenes.length,
+   events:[...(state.events||[]),"Day "+(state.day+1)+" begins. Food remaining: "+food+"."]
+ });
+};
 $("soloBtn").onclick=()=>{solo=true;name=$("playerName").value.trim()||"Explorer";roomId="DEMO";host=true;state=newState();state.players[uid]=playerObj();state.players[uid].role="Pathfinder";state.started=true;state.events=["Solo demo started. Online multiplayer requires Firebase setup."];render();};
 </script></body></html>
