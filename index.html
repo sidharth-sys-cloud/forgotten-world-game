@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>The Forgotten World</title>
+<style>
+:root{--bg:#101820;--panel:#1b2a35;--line:#405463;--txt:#e8f0f2;--muted:#a8bbc5;--accent:#8bd3c7;--danger:#e58b80}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#263b47,#101820 65%);color:var(--txt);font:16px system-ui, sans-serif;min-height:100vh}
+main{max-width:760px;margin:auto;padding:16px}.card{background:#182630ee;border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 8px 25px #0005}
+h1{font-size:clamp(25px,6vw,38px);margin:8px 0 2px;letter-spacing:1px}h2{font-size:20px;margin:0 0 10px}.sub{color:var(--muted);margin:0 0 16px}
+input,button{font:inherit;border-radius:11px;padding:12px;border:1px solid var(--line);width:100%;margin:5px 0;background:#0f1a21;color:var(--txt)}
+button{background:#28564f;border:0;font-weight:700;cursor:pointer}button.secondary{background:#334652}button.danger{background:#793e3b}button:disabled{opacity:.45}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}.hidden{display:none!important}.pill{display:inline-block;background:#314650;border-radius:99px;padding:5px 10px;font-size:13px;margin:3px}
+.scene{height:235px;border:1px solid #526672;border-radius:14px;background:linear-gradient(#172a36,#0c141b);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}
+.scene:before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 24px,#ffffff08 25px),repeating-linear-gradient(90deg,transparent 0 24px,#ffffff08 25px)}
+.scene .view{z-index:1;max-width:440px}.glyph{font-size:56px;filter:drop-shadow(0 5px 10px #000)}.log{height:120px;overflow:auto;color:var(--muted);font-size:14px;background:#0d171e;padding:10px;border-radius:10px}
+.player{display:flex;justify-content:space-between;border-bottom:1px solid #334550;padding:8px 2px}.stat{display:flex;gap:8px;flex-wrap:wrap}
+.small{font-size:13px;color:var(--muted)}.choice{background:#273c47;text-align:left}.choice:active{transform:scale(.99)}
+</style>
+</head>
+<body><main>
+<header><div class="pill">4 PLAYER ONLINE SURVIVAL</div><h1>THE FORGOTTEN WORLD</h1><p class="sub">Four strangers. One island. One secret traitor.</p></header>
+<section id="home" class="card">
+<h2>Enter the expedition</h2>
+<input id="playerName" maxlength="14" placeholder="Your player name">
+<div class="row"><button id="createBtn">Create room</button><button class="secondary" id="joinToggle">Join room</button></div>
+<div id="joinBox" class="hidden"><input id="roomCode" maxlength="5" placeholder="5-character room code"><button id="joinBtn">Join expedition</button></div>
+<p class="small">For online play, the room host must configure the free Firebase database using the included setup guide. You can also try Solo Demo below.</p>
+<button class="secondary" id="soloBtn">Play solo demo</button>
+</section>
+
+<section id="lobby" class="card hidden">
+<div class="row"><div><h2>Expedition lobby</h2><div class="small">Room code</div><div id="code" style="font-size:30px;letter-spacing:5px;font-weight:800">-----</div></div><div style="text-align:right"><div class="small">Players</div><div id="count" style="font-size:30px">1/4</div></div></div>
+<div id="players"></div><p class="small">Share the room code with your three teammates. The host can start when all four have joined.</p>
+<button id="startBtn">Start expedition</button><button class="secondary" id="leaveBtn">Leave room</button>
+</section>
+
+<section id="game" class="hidden">
+<div class="card"><div class="stat"><span class="pill" id="day">DAY 1</span><span class="pill" id="health">♥ 100</span><span class="pill" id="food">FOOD 4</span><span class="pill" id="supplies">SUPPLIES 2</span></div>
+<div class="scene"><div class="view"><div class="glyph" id="sceneIcon">🌫️</div><h2 id="sceneTitle">The Shoreline</h2><p id="sceneText">Cold waves lap against the black sand. A radio crackles somewhere inland.</p></div></div>
+<p id="roleText" class="small"></p></div>
+<div class="card"><h2>What will you do?</h2><div id="actions"></div></div>
+<div class="card"><h2>Expedition team</h2><div id="team"></div></div>
+<div class="card"><h2>Field notes</h2><div class="log" id="log"></div></div>
+<div class="card"><h2>Emergency vote</h2><p class="small">If you suspect someone, vote to expel them. The team wins by finding three clues and surviving five days. The hidden saboteur wins if the team collapses.</p><div id="votes"></div></div>
+<button class="secondary" id="backBtn">Return to lobby</button>
+</section>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getDatabase, ref, set, get, update, onValue, remove, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+// Paste your Firebase web config here after following SETUP.txt.
+const firebaseConfig = {
+  apiKey: "PASTE_API_KEY",
+  authDomain: "PASTE_PROJECT.firebaseapp.com",
+  databaseURL: "https://PASTE_PROJECT-default-rtdb.firebaseio.com",
+  projectId: "PASTE_PROJECT",
+  appId: "PASTE_APP_ID"
+};
+const configured = !firebaseConfig.apiKey.startsWith("PASTE_");
+let db=null, roomId=null, uid="p"+Math.random().toString(36).slice(2,9), name="", host=false, unsub=null, state=null, solo=false;
+const $=id=>document.getElementById(id);
+const show=id=>{["home","lobby","game"].forEach(x=>$(x).classList.toggle("hidden",x!==id));};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function say(t){$("log").innerHTML=(t+"<br>"+$("log").innerHTML).slice(0,4500)}
+function newState(){return {started:false,day:1,food:4,supplies:2,clues:0,health:100,scene:0,players:{},votes:{},events:[]}}
+const scenes=[
+ ["🌫️","The Shoreline","Cold waves lap against black sand. A radio crackles somewhere inland."],
+ ["🏚️","The Abandoned Camp","A torn map lies beside a cold fire. Something has been here recently."],
+ ["🧪","Research Station 07","Emergency lights flicker. The terminal asks for a four-digit access code."],
+ ["🌲","The Whispering Woods","The trees seem to move when nobody is looking. You hear footsteps."],
+ ["📡","The Signal Tower","A weak transmission repeats: 'One of you brought it here.'"]
+];
+const roles=["Pathfinder","Mechanic","Medic","Watcher"];
+function playerObj(){return {name,role:"",alive:true,health:100,ready:true}}
+async function roomRef(){return ref(db,"rooms/"+roomId)}
+async function sync(){if(!db||!roomId)return; if(unsub)unsub();unsub=onValue(await roomRef(),s=>{state=s.val();if(!state)return;render();});}
+async function write(patch){if(solo){state={...state,...patch};render();return;} await update(await roomRef(),patch);}
+function render(){
+ if(!state)return;
+ $("code").textContent=roomId||"DEMO";let ps=Object.entries(state.players||{});
+ $("count").textContent=ps.length+"/4";
+ $("players").innerHTML=ps.map(([id,p])=>`<div class="player"><span>${esc(p.name)} ${id===uid?"(you)":""}</span><span>${p.alive===false?"☠️":"🟢"} ${p.role||"Awaiting role"}</span></div>`).join("");
+ $("startBtn").disabled=!(host||solo)||ps.length<1||state.started;
+ if(state.started){show("game");drawGame();}else show("lobby");
+}
+function drawGame(){
+ const sc=scenes[(state.scene||0)%scenes.length];$("day").textContent="DAY "+state.day;$("health").textContent="♥ "+(state.players?.[uid]?.health??100);$("food").textContent="FOOD "+state.food;$("supplies").textContent="SUPPLIES "+state.supplies;
+ $("sceneIcon").textContent=sc[0];$("sceneTitle").textContent=sc[1];$("sceneText").textContent=sc[2];
+ let me=state.players?.[uid];$("roleText").textContent="Your role: "+(me?.role||"Survivor")+". Keep your role secret if you are the saboteur.";
+ $("team").innerHTML=Object.entries(state.players||{}).map(([id,p])=>`<div class="player"><span>${esc(p.name)}</span><span>${p.alive===false?"☠️":"♥ "+p.health}</span></div>`).join("");
+ $("actions").innerHTML=[
+ ["🔎 Search the area","search"],["🪵 Gather supplies","gather"],["🥫 Hunt for food","food"],["🩹 Help the team","heal"],["📻 Investigate the signal","clue"],["🕵️ Sabotage secretly","sabotage"]
+ ].map(([label,act])=>`<button class="choice" data-act="${act}">${label}</button>`).join("");
+ document.querySelectorAll("[data-act]").forEach(b=>b.onclick=()=>act(b.dataset.act));
+ $("votes").innerHTML=Object.entries(state.players||{}).filter(([id,p])=>id!==uid&&p.alive!==false).map(([id,p])=>`<button class="secondary" data-vote="${id}">Vote to expel ${esc(p.name)}</button>`).join("");
+ document.querySelectorAll("[data-vote]").forEach(b=>b.onclick=()=>vote(b.dataset.vote));
+ $("log").innerHTML=(state.events||[]).slice().reverse().map(esc).join("<br>");
+}
+async function act(a){
+ if(!state||!state.started)return;
+ let p=state.players[uid];if(!p||p.alive===false)return;
+ let patch={},msg="";
+ if(a==="search"){patch.clues=(state.clues||0)+1;msg=name+" searched the area and found a clue."}
+ if(a==="gather"){patch.supplies=(state.supplies||0)+1;msg=name+" gathered supplies."}
+ if(a==="food"){patch.food=(state.food||0)+1;msg=name+" found food."}
+ if(a==="heal"){let players={...state.players};players[uid]={...p,health:Math.min(100,(p.health||100)+15)};patch.players=players;msg=name+" treated their injuries."}
+ if(a==="clue"){patch.clues=(state.clues||0)+1;patch.scene=((state.scene||0)+1)%scenes.length;msg=name+" investigated the signal. A new location was revealed."}
+ if(a==="sabotage"){
+   if(p.role==="Saboteur"){patch.food=Math.max(0,(state.food||0)-1);patch.supplies=Math.max(0,(state.supplies||0)-1);msg="A supply cache was mysteriously destroyed."}
+   else {let players={...state.players};players[uid]={...p,health:Math.max(0,(p.health||100)-5)};patch.players=players;msg=name+" attempted a risky shortcut and got hurt."}
+ }
+ let events=[...(state.events||[]),msg].slice(-30);patch.events=events;
+ if(!solo){await update(await roomRef(),patch);}else{state={...state,...patch};render();}
+}
+async function vote(id){
+ let votes={...(state.votes||{}),[uid]:id};let ps=Object.keys(state.players||{}).length;
+ if(Object.keys(votes).length>=ps){
+  let counts={};Object.values(votes).forEach(v=>counts[v]=(counts[v]||0)+1);
+  let kicked=Object.entries(counts).sort((a,b)=>b[1]-a[1])[0]?.[0];
+  if(kicked){let players={...state.players};players[kicked]={...players[kicked],alive:false};await update(await roomRef(),{players,votes:{},events:[...(state.events||[]),players[kicked].name+" was expelled by the team."]});}
+ }else await update(await roomRef(),{votes});
+}
+$("joinToggle").onclick=()=>$("joinBox").classList.toggle("hidden");
+$("createBtn").onclick=async()=>{name=$("playerName").value.trim()||"Explorer";if(!configured)return alert("Online mode needs the free Firebase setup. Open SETUP.txt in the downloaded game pack.");db=getDatabase(initializeApp(firebaseConfig));roomId=Math.random().toString(36).slice(2,7).toUpperCase();host=true;let s=newState();s.players[uid]=playerObj();await set(await roomRef(),s);await sync();};
+$("joinBtn").onclick=async()=>{name=$("playerName").value.trim()||"Explorer";if(!configured)return alert("Online mode needs the free Firebase setup. Open SETUP.txt in the downloaded game pack.");db=getDatabase(initializeApp(firebaseConfig));roomId=$("roomCode").value.trim().toUpperCase();let r=await get(await roomRef());if(!r.exists())return alert("Room not found. Check the code.");let s=r.val();if(Object.keys(s.players||{}).length>=4)return alert("This room is full.");await update(await roomRef(),{["players/"+uid]:playerObj()});await sync();};
+$("startBtn").onclick=async()=>{
+ if(!state)return;let players={...state.players};let ids=Object.keys(players);if(ids.length<1)return;
+ let order=[...ids].sort(()=>Math.random()-.5);order.forEach((id,i)=>players[id]={...players[id],role:i===0?"Saboteur":roles[i%roles.length]});
+ await write({started:true,players,events:["The expedition begins. One player has a hidden agenda."]});
+};
+$("leaveBtn").onclick=async()=>{if(!solo&&db&&roomId)await remove(ref(db,"rooms/"+roomId+"/players/"+uid));if(unsub)unsub();roomId=null;state=null;solo=false;show("home");};
+$("backBtn").onclick=()=>{if(solo){state=null;show("home")}else show("lobby")};
+$("soloBtn").onclick=()=>{solo=true;name=$("playerName").value.trim()||"Explorer";roomId="DEMO";host=true;state=newState();state.players[uid]=playerObj();state.players[uid].role="Pathfinder";state.started=true;state.events=["Solo demo started. Online multiplayer requires Firebase setup."];render();};
+</script></body></html>
